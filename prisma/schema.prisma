@@ -46,6 +46,7 @@ model App {
   mounts      BindMount[]
   variables   EnvironmentVariable[]
   builds      Build[]
+  deployments Deployment[]
   networks    Network[]
   labels      Label[]
   triggers    Trigger[]
@@ -82,16 +83,34 @@ model EnvironmentVariable {
 }
 
 model Build {
-  id         String    @id @default(uuid())
-  branch     String
-  log        String
-  manual     Boolean
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  finishedAt DateTime?
-  status     Status    @default(BUILDING)
-  app        App       @relation(fields: [appId], references: [id], onDelete: Cascade)
+  id          String       @id @default(uuid())
+  branch      String
+  log         String
+  manual      Boolean
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  finishedAt  DateTime?
+  status      Status       @default(BUILDING)
+  app         App          @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId       String
+  deployments Deployment[]
+}
+
+model Deployment {
+  id         String           @id @default(uuid())
+  app        App              @relation(fields: [appId], references: [id], onDelete: Cascade)
   appId      String
+  build      Build?           @relation(fields: [buildId], references: [id], onDelete: SetNull)
+  buildId    String?
+  image      String
+  manual     Boolean
+  log        String
+  status     DeploymentStatus @default(DEPLOYING)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  finishedAt DateTime?
+
+  @@index([appId, createdAt])
 }
 
 model Network {
@@ -158,6 +177,12 @@ enum SettingType {
 
 enum Status {
   BUILDING
+  FAILED
+  SUCCESS
+}
+
+enum DeploymentStatus {
+  DEPLOYING
   FAILED
   SUCCESS
 }

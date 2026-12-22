@@ -263,7 +263,7 @@ export const runTrigger: RequestHandler = async (req, res) => {
 
   initDeploy(
     app,
-    `dockerizalo-${build.id}`,
+    { image: `dockerizalo-${build.id}`, buildId: build.id, manual: false },
     ports,
     volumes,
     variables,

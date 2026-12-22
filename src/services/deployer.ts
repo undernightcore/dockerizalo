@@ -1,6 +1,7 @@
 import {
   App,
   BindMount,
+  Deployment,
   EnvironmentVariable,
   Label,
   Network,
@@ -13,66 +14,102 @@ import {
   stopComposeStack,
 } from "./docker";
 import { getOrCreateAppDirectory } from "./fs";
+import { prisma } from "./prisma";
 import { sendAppEvent } from "./realtime/app";
 import { sendDeploymentEvent } from "./realtime/deploy";
+import {
+  sendDeploymentDetailEvent,
+  sendDeploymentsEvent,
+} from "./realtime/deployments";
 
-type AppId = string;
-type Logs = string;
-const currentDeployments: Map<AppId, Logs> = new Map();
+const currentDeployments = new Map<string, Set<{ log: string }>>();
 
-export async function initDeploy(
+export const initDeploy = async (
   app: App,
-  image: string,
+  source: Pick<Deployment, "image" | "manual"> & { buildId?: string },
   ports: PortMapping[],
   volumes: BindMount[],
   variables: EnvironmentVariable[],
   networks: Network[],
   labels: Label[]
-) {
+) => {
+  const active = currentDeployments.get(app.id) ?? new Set<{ log: string }>();
+  const current = { log: "[INFO] Deployment has started!\n" };
+  active.add(current);
+  currentDeployments.set(app.id, active);
+  sendDeploymentEvent(app.id, current.log);
+
   try {
-    addLogsToDeployment(app.id, "[INFO] Deployment has started!\n");
-
-    const path = await getOrCreateAppDirectory(app);
-
-    await stopComposeStack(path);
-    await sendAppEvent(app.id);
-
-    const composeFile = createComposeConfiguration(
-      app,
-      image,
-      ports,
-      volumes,
-      variables,
-      networks,
-      labels
-    );
-    await saveComposeConfiguration(composeFile, path);
-
-    addLogsToDeployment(app.id, "[INFO] Starting compose stack...\n\n");
-
-    await startComposeStack(path, (log) => {
-      addLogsToDeployment(app.id, log);
+    const { id } = await prisma.deployment.create({
+      data: { appId: app.id, ...source, log: current.log },
     });
+    sendDeploymentsEvent(app.id);
+
+    // Keep at most one log write in flight, combining chunks that arrive during it.
+    let writing = Promise.resolve();
+    const append = (message: string) => {
+      current.log += message;
+      sendDeploymentEvent(app.id, getDeploymentLogs(app.id));
+      const length = current.log.length;
+      writing = writing
+        .then(async () => {
+          if (length !== current.log.length) return;
+          await prisma.deployment.update({
+            where: { id },
+            data: { log: current.log },
+          });
+          sendDeploymentDetailEvent(id);
+        })
+        .catch(() => console.warn("[WARN] Could not save deployment progress"));
+    };
+
+    let success = false;
+    try {
+      const path = await getOrCreateAppDirectory(app);
+      await stopComposeStack(path);
+      await sendAppEvent(app.id);
+
+      const composeFile = createComposeConfiguration(
+        app,
+        source.image,
+        ports,
+        volumes,
+        variables,
+        networks,
+        labels
+      );
+      await saveComposeConfiguration(composeFile, path);
+
+      append("[INFO] Starting compose stack...\n\n");
+      await startComposeStack(path, append);
+      current.log += "\n[INFO] Deployment finished successfully!\n";
+      success = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      current.log += `\n[ERROR] Deployment failed: ${message}\n`;
+      throw error;
+    } finally {
+      await writing;
+      await prisma.deployment.update({
+        where: { id },
+        data: {
+          log: current.log,
+          status: success ? "SUCCESS" : "FAILED",
+          finishedAt: new Date(),
+        },
+      });
+      sendDeploymentDetailEvent(id);
+      sendDeploymentsEvent(app.id);
+    }
   } finally {
-    clearDeploymentLogs(app.id);
+    active.delete(current);
+    if (!active.size) currentDeployments.delete(app.id);
+    sendDeploymentEvent(app.id, getDeploymentLogs(app.id));
     await sendAppEvent(app.id);
   }
-}
+};
 
-export function getDeploymentLogs(appId: string) {
-  return currentDeployments.get(appId);
-}
+export const getDeploymentLogs = (appId: string) =>
+  [...(currentDeployments.get(appId) ?? [])].at(-1)?.log;
 
-export function isDeploying(appId: string) {
-  return currentDeployments.has(appId);
-}
-
-function addLogsToDeployment(appId: string, log: string) {
-  currentDeployments.set(appId, (currentDeployments.get(appId) ?? "") + log);
-  sendDeploymentEvent(appId);
-}
-
-function clearDeploymentLogs(appId: string) {
-  currentDeployments.delete(appId);
-  sendDeploymentEvent(appId);
-}
+export const isDeploying = (appId: string) => currentDeployments.has(appId);

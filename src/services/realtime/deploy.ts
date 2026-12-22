@@ -2,7 +2,6 @@ import { App } from "../../../prisma/generated/client";
 
 import { randomUUID } from "node:crypto";
 import { Response } from "express";
-import { getDeploymentLogs } from "../deployer";
 
 type SessionId = string;
 type AppId = string;
@@ -25,12 +24,10 @@ export function removeDeploymentSubscriber(id: string, app: App) {
   deploymentSubscribers.get(app.id)?.delete(id);
 }
 
-export async function sendDeploymentEvent(appId: string) {
-  const deployment = getDeploymentLogs(appId) ?? null;
-
+export const sendDeploymentEvent = (appId: string, log?: string) => {
   const subscribers = [...(deploymentSubscribers.get(appId)?.values() ?? [])];
 
   for (const subscriber of subscribers) {
-    subscriber.write(`data: ${JSON.stringify(deployment)}\n\n`);
+    subscriber.write(`data: ${JSON.stringify(log ?? null)}\n\n`);
   }
-}
+};

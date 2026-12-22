@@ -57,12 +57,16 @@ export async function startComposeStack(
     "-d",
   ]);
 
-  // Docker logs to stderr, surprising, I know
+  deploy.stdout.on("data", (data) => progress(data.toString()));
   deploy.stderr.on("data", (data) => progress(data.toString()));
 
-  return new Promise((resolve, reject) => {
-    deploy.on("error", () => {});
-    deploy.on("close", (code) => (code ? reject("") : resolve("")));
+  return new Promise<void>((resolve, reject) => {
+    deploy.on("error", reject);
+    deploy.on("close", (code, signal) => {
+      if (code === 0) return resolve();
+      const reason = signal ? `signal ${signal}` : `exit code ${code}`;
+      reject(new Error(`Docker Compose failed with ${reason}`));
+    });
   });
 }
 

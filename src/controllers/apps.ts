@@ -284,7 +284,7 @@ export const startApp: RequestHandler = async (req, res, next) => {
   if (app.image) {
     initDeploy(
       app,
-      app.image,
+      { image: app.image, manual: true },
       ports,
       volumes,
       variables,
@@ -320,7 +320,7 @@ export const startApp: RequestHandler = async (req, res, next) => {
   }
 
   const build = await prisma.build.findUnique({
-    where: { id: buildId },
+    where: { id: buildId, appId: app.id },
   });
   if (!build) {
     await createBuild(req, res, next);
@@ -335,7 +335,7 @@ export const startApp: RequestHandler = async (req, res, next) => {
 
   initDeploy(
     app,
-    `dockerizalo-${build.id}`,
+    { image, buildId: build.id, manual: true },
     ports,
     volumes,
     variables,

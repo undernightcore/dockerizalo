@@ -1,4 +1,4 @@
-// This script cleans any zombie builds that are left in BUILDING status
+// Mark jobs interrupted by a server restart as failed.
 
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -17,7 +17,11 @@ const clearZombieBuilds = async () => {
     builds.map((build) =>
       prisma.build.update({
         where: { id: build.id },
-        data: { status: "FAILED", finishedAt: build.updatedAt },
+        data: {
+          status: "FAILED",
+          finishedAt: build.updatedAt,
+          log: `${build.log}\n[ERROR] Build interrupted by server restart.\n`,
+        },
       })
     )
   );
@@ -25,7 +29,30 @@ const clearZombieBuilds = async () => {
   return builds.length;
 };
 
-clearZombieBuilds().then((builds) => {
-  console.log(`Successfully fixed ${builds} builds`);
-  process.exit(0);
-});
+const clearZombieDeployments = async () => {
+  const deployments = await prisma.deployment.findMany({
+    where: { status: "DEPLOYING" },
+  });
+
+  await prisma.$transaction(
+    deployments.map((deployment) =>
+      prisma.deployment.update({
+        where: { id: deployment.id },
+        data: {
+          status: "FAILED",
+          finishedAt: deployment.updatedAt,
+          log: `${deployment.log}\n[ERROR] Deployment interrupted by server restart.\n`,
+        },
+      })
+    )
+  );
+
+  return deployments.length;
+};
+
+Promise.all([clearZombieBuilds(), clearZombieDeployments()]).then(
+  ([builds, deployments]) => {
+    console.log(`Successfully fixed ${builds} builds and ${deployments} deployments`);
+    process.exit(0);
+  }
+);
